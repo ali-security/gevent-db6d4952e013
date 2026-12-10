@@ -79,6 +79,15 @@ if [ -d /gevent -a -d /opt/python ]; then
     ls -ld /cache
     ls -ld /cache/pip
     if [ -e /usr/bin/yum ]; then
+        # CentOS 7 (manylinux2014) is EOL: mirrorlist.centos.org is gone, so
+        # point the repos at vault.centos.org before installing anything.
+        if grep -qs '^mirrorlist=http://mirrorlist.centos.org' /etc/yum.repos.d/CentOS-*.repo; then
+            sed -i 's/^mirrorlist/#mirrorlist/g; s|^#\?baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g' /etc/yum.repos.d/CentOS-*.repo
+            if [ "$(uname -m)" != "x86_64" ]; then
+                # Non-x86 SCLo repos live under altarch/ in the vault.
+                sed -i 's|vault.centos.org/centos/7/sclo|vault.centos.org/altarch/7/sclo|g' /etc/yum.repos.d/CentOS-*.repo
+            fi
+        fi
         yum -y install libffi-devel
         # Some images/archs (specificaly 2014_aarch64) don't have ccache;
         # This also seems to have vanished for manylinux_2010 x64/64 after November 30
@@ -115,6 +124,11 @@ if [ -d /gevent -a -d /opt/python ]; then
     OPATH="$PATH"
     which auditwheel
     for variant in `ls -d /opt/python/cp{310,27,36,37,38,39}*`; do
+        # Optionally build/test a single interpreter (e.g. GEVENT_PYTHON_ABI=cp39)
+        # so CI can run one job per Python version.
+        if [ -n "$GEVENT_PYTHON_ABI" ] && [ "$(basename $variant | cut -d- -f1)" != "$GEVENT_PYTHON_ABI" ]; then
+            continue
+        fi
         export PATH="$variant/bin:$OPATH"
         echo "Building $variant $(python --version)"
 
@@ -142,7 +156,7 @@ if [ -d /gevent -a -d /opt/python ]; then
         fi
 
         if [ -z "$GEVENTTEST_SKIP_ALL" ]; then
-            python -mgevent.tests --second-chance
+            python -mgevent.tests --second-chance $GEVENTTEST_FILTER
         else
             # Allow skipping the bulk of the tests. If we're emulating Arm,
             # running the whole thing takes forever.
@@ -172,5 +186,5 @@ fi
 # Travis CI and locally we want `-ti`, but github actions doesn't have a TTY, so one
 # or the other of the arguments causes this to fail with 'input device is not a TTY'
 # Pas through whether we're running on github or not to help with caching.
-docker run --rm -e GEVENT_MANYLINUX_NAME -e GEVENTSETUP_DISABLE_ARES -e GITHUB_ACTIONS -e GEVENTTEST_SKIP_ALL -e DOCKER_IMAGE -v "$(pwd):/gevent" -v "$LCACHE:/cache" -v "$HOME/.ccache:/ccache" ${DOCKER_IMAGE:-quay.io/pypa/manylinux2010_x86_64} /gevent/scripts/releases/$(basename $0)
+docker run --rm -e GEVENT_MANYLINUX_NAME -e GEVENT_PYTHON_ABI -e GEVENTTEST_FILTER -e PIP_INDEX_URL -e PIP_FIND_LINKS -e GEVENTSETUP_DISABLE_ARES -e GITHUB_ACTIONS -e GEVENTTEST_SKIP_ALL -e DOCKER_IMAGE -v "$(pwd):/gevent" -v "$LCACHE:/cache" -v "$HOME/.ccache:/ccache" ${DOCKER_IMAGE:-quay.io/pypa/manylinux2010_x86_64} /gevent/scripts/releases/$(basename $0)
 ls -l wheelhouse

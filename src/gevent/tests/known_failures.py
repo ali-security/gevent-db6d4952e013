@@ -235,7 +235,28 @@ class Definitions(DefinitionsBase):
 
     # This one sometimes randomly closes connections, but no indication
     # of a server crash, only a client side close.
-    test__server_pywsgi = Flaky(when=APPVEYOR)
+    test__server_pywsgi = Multi().flaky(
+        when=APPVEYOR
+    ).flaky(
+        """
+        On the GitHub macOS 15 runners, python.org's Python 2.7.18 times out
+        in socket.getfqdn()/gethostbyaddr() (pywsgi's update_environ),
+        consistently, while Python 3 on the same runner is fine.
+        """,
+        when=OSX & PY2 & CI
+    )
+
+    test__greenness = Flaky(
+        "Same getfqdn()/gethostbyaddr() timeout as test__server_pywsgi "
+        "(Python 2.7.18, GitHub macOS 15 runners).",
+        when=OSX & PY2 & CI
+    )
+
+    test_smtplib = Flaky(
+        "smtplib's HELO calls socket.getfqdn(); same timeout as "
+        "test__server_pywsgi (Python 2.7.18, GitHub macOS 15 runners).",
+        when=OSX & PY2 & CI
+    )
 
     test_threading = Multi().ignored(
         """
@@ -323,6 +344,9 @@ class Definitions(DefinitionsBase):
         when=(PYPY & TRAVIS & LIBUV) | PY380_EXACTLY,
         # https://bitbucket.org/pypy/pypy/issues/2769/systemerror-unexpected-internal-exception
         run_alone=(CI & LEAKTEST & PY3) | (PYPY & LIBUV),
+        # Windows Python 3.7+ takes ~100s here (see above): give the file its
+        # own process and a timeout it fits in, instead of the shared 100s.
+        options={'timeout': (APPVEYOR & PY3, 300)},
     )
 
     test_subprocess = Flaky(

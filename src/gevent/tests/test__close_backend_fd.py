@@ -8,6 +8,24 @@ from gevent.hub import Hub
 
 from gevent.testing import sysinfo
 
+
+def _io_uring_denied():
+    # Container runtimes' default seccomp profiles (e.g. Docker 25+) deny the
+    # io_uring syscalls, so libev cannot create that backend there at all.
+    # Probe io_uring_setup (syscall 425 on every Linux arch) directly.
+    import ctypes
+    import errno
+    if not sysinfo.LINUX:
+        return False
+    libc = ctypes.CDLL(None, use_errno=True)
+    params = ctypes.create_string_buffer(120)
+    fd = libc.syscall(425, 1, params)
+    if fd >= 0:
+        os.close(fd)
+        return False
+    return ctypes.get_errno() in (errno.EPERM, errno.ENOSYS)
+
+
 @unittest.skipUnless(
     getattr(core, 'LIBEV_EMBED', False),
     "Needs embedded libev. "
@@ -82,6 +100,8 @@ class Test(unittest.TestCase):
                     Hub(backend, default=False)
         else:
             def test(self):
+                if backend == 'linux_iouring' and _io_uring_denied():
+                    self.skipTest("io_uring syscalls are denied in this environment (container seccomp)")
                 self._check_backend(backend)
         test.__name__ = 'test_' + backend + '_' + str(count)
         return test.__name__, test
